@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Draco AR/VR Viewer - Entorno Holográfico</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #020205; /* Fondo ultra oscuro */
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: #00ffff;
+        }
+
+        /* Interfaz Holográfica */
+        #ui-container {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            width: 320px;
+            background: rgba(0, 15, 30, 0.6);
+            border: 1px solid #00ffff;
+            box-shadow: 0 0 15px rgba(0, 255, 255, 0.3), inset 0 0 10px rgba(0, 255, 255, 0.1);
+            backdrop-filter: blur(8px);
+            border-radius: 8px;
+            padding: 20px;
+            z-index: 10;
+            transition: all 0.3s ease;
+        }
+
+        h2 {
+            margin-top: 0;
+            font-size: 1.2rem;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            text-shadow: 0 0 8px #00ffff;
+            border-bottom: 1px solid rgba(0, 255, 255, 0.3);
+            padding-bottom: 10px;
+            text-align: center;
+        }
+
+        .control-group {
+            margin-bottom: 15px;
+        }
+
+        label {
+            display: block;
+            font-size: 0.85rem;
+            margin-bottom: 5px;
+            color: #88ffff;
+        }
+
+        input[type="file"], input[type="color"], input[type="range"] {
+            width: 100%;
+            background: rgba(0, 255, 255, 0.1);
+            border: 1px solid #005588;
+            color: #0ff;
+            border-radius: 4px;
+            outline: none;
+        }
+
+        input[type="file"] {
+            padding: 5px;
+            cursor: pointer;
+        }
+
+        .btn-group {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+
+        button {
+            flex: 1;
+            background: rgba(0, 50, 100, 0.6);
+            border: 1px solid #00ffff;
+            color: #00ffff;
+            padding: 8px;
+            border-radius: 4px;
+            cursor: pointer;
+            text-transform: uppercase;
+            font-size: 0.8rem;
+            font-weight: bold;
+            transition: all 0.2s;
+            box-shadow: 0 0 5px rgba(0, 255, 255, 0.2);
+        }
+
+        button:hover {
+            background: #00ffff;
+            color: #000;
+            box-shadow: 0 0 15px #00ffff;
+        }
+
+        button.active {
+            background: #00ffff;
+            color: #000;
+        }
+
+        button.locked {
+            border-color: #ff0055;
+            color: #ff0055;
+            box-shadow: 0 0 10px rgba(255, 0, 85, 0.4);
+        }
+        
+        button.locked:hover {
+            background: #ff0055;
+            color: #fff;
+        }
+    </style>
+
+    <!-- Import Map para Three.js -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <div id="ui-container">
+        <h2>Panel de Control 3D</h2>
+        
+        <div class="control-group">
+            <label>Cargar Modelo (STL / GLB)</label>
+            <input type="file" id="file-input" accept=".stl,.glb">
+        </div>
+
+        <div class="control-group">
+            <label>Color (Solo materiales estándar)</label>
+            <input type="color" id="color-picker" value="#00ffff">
+        </div>
+
+        <div class="control-group">
+            <label>Escala</label>
+            <input type="range" id="scale-slider" min="0.01" max="5" step="0.01" value="1">
+        </div>
+
+        <label>Modo de Edición en Pantalla</label>
+        <div class="btn-group">
+            <button id="btn-move" class="active">Mover</button>
+            <button id="btn-rotate">Rotar</button>
+        </div>
+
+        <div class="btn-group" style="margin-top: 15px;">
+            <button id="btn-lock">Bloquear Posición</button>
+        </div>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { TransformControls } from 'three/addons/controls/TransformControls.js';
+        import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+        import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+        let scene, camera, renderer, rig;
+        let orbit, transformControl;
+        let currentModel = null;
+        let isLocked = false;
+
+        init();
+        animate();
+
+        function init() {
+            // 1. Escena base
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x020205, 0.02);
+
+            // 2. Sistema de Cámara (Plataforma Rig para navegación VR)
+            rig = new THREE.Group();
+            scene.add(rig);
+
+            camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(0, 1.6, 3); // Altura promedio de los ojos
+            rig.add(camera);
+
+            // 3. Renderizador y WebXR
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.xr.enabled = true;
+            document.body.appendChild(renderer.domElement);
+            document.body.appendChild(VRButton.createButton(renderer));
+
+            // 4. Iluminación y Entorno Holográfico
+            const ambientLight = new THREE.AmbientLight(0x404040, 2); 
+            scene.add(ambientLight);
+
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 2);
+            directionalLight.position.set(1, 1, 1).normalize();
+            scene.add(directionalLight);
+
+            const pointLight = new THREE.PointLight(0x00ffff, 5, 10);
+            pointLight.position.set(0, 2, 0);
+            scene.add(pointLight);
+
+            // Rejilla estilo Tron/Draco
+            const gridHelper = new THREE.GridHelper(20, 40, 0x00ffff, 0x002244);
+            scene.add(gridHelper);
+
+            // 5. Controles (Desktop)
+            orbit = new OrbitControls(camera, renderer.domElement);
+            orbit.target.set(0, 1, 0);
+            orbit.update();
+
+            transformControl = new TransformControls(camera, renderer.domElement);
+            transformControl.addEventListener('dragging-changed', function (event) {
+                orbit.enabled = !event.value;
+            });
+            scene.add(transformControl);
+
+            // 6. Eventos de la Interfaz
+            setupUI();
+
+            // Resize de ventana
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function setupUI() {
+            const fileInput = document.getElementById('file-input');
+            const colorPicker = document.getElementById('color-picker');
+            const scaleSlider = document.getElementById('scale-slider');
+            const btnMove = document.getElementById('btn-move');
+            const btnRotate = document.getElementById('btn-rotate');
+            const btnLock = document.getElementById('btn-lock');
+
+            fileInput.addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                
+                const url = URL.createObjectURL(file);
+                const extension = file.name.split('.').pop().toLowerCase();
+
+                if (currentModel) {
+                    scene.remove(currentModel);
+                    transformControl.detach();
+                }
+
+                if (extension === 'stl') {
+                    loadSTL(url);
+                } else if (extension === 'glb') {
+                    loadGLB(url);
+                }
+            });
+
+            colorPicker.addEventListener('input', (e) => {
+                if (currentModel) {
+                    currentModel.traverse((child) => {
+                        if (child.isMesh && child.material) {
+                            child.material.color.set(e.target.value);
+                            // Toque de emisión neón leve
+                            child.material.emissive = new THREE.Color(e.target.value);
+                            child.material.emissiveIntensity = 0.2;
+                        }
+                    });
+                }
+            });
+
+            scaleSlider.addEventListener('input', (e) => {
+                if (currentModel) {
+                    const s = parseFloat(e.target.value);
+                    currentModel.scale.set(s, s, s);
+                }
+            });
+
+            btnMove.addEventListener('click', () => {
+                if(isLocked) return;
+                transformControl.setMode('translate');
+                btnMove.classList.add('active');
+                btnRotate.classList.remove('active');
+            });
+
+            btnRotate.addEventListener('click', () => {
+                if(isLocked) return;
+                transformControl.setMode('rotate');
+                btnRotate.classList.add('active');
+                btnMove.classList.remove('active');
+            });
+
+            btnLock.addEventListener('click', () => {
+                isLocked = !isLocked;
+                if (isLocked) {
+                    transformControl.detach();
+                    btnLock.classList.add('locked');
+                    btnLock.innerText = "Desbloquear Posición";
+                    btnMove.style.opacity = 0.5;
+                    btnRotate.style.opacity = 0.5;
+                } else {
+                    if (currentModel) transformControl.attach(currentModel);
+                    btnLock.classList.remove('locked');
+                    btnLock.innerText = "Bloquear Posición";
+                    btnMove.style.opacity = 1;
+                    btnRotate.style.opacity = 1;
+                }
+            });
+        }
+
+        function loadSTL(url) {
+            const loader = new STLLoader();
+            loader.load(url, (geometry) => {
+                const material = new THREE.MeshStandardMaterial({ 
+                    color: document.getElementById('color-picker').value,
+                    metalness: 0.8,
+                    roughness: 0.2,
+                });
+                const mesh = new THREE.Mesh(geometry, material);
+                
+                // Centrar el STL
+                geometry.computeBoundingBox();
+                const centerOffset = -0.5 * (geometry.boundingBox.max.y - geometry.boundingBox.min.y);
+                mesh.position.y = centerOffset + 1; // Subir un poco del suelo
+                
+                finalizeModelLoad(mesh);
+            });
+        }
+
+        function loadGLB(url) {
+            const loader = new GLTFLoader();
+            loader.load(url, (gltf) => {
+                const model = gltf.scene;
+                // Tintar levemente con el color si se desea, o dejar original
+                model.position.y = 1; 
+                finalizeModelLoad(model);
+            });
+        }
+
+        function finalizeModelLoad(modelObject) {
+            currentModel = modelObject;
+            scene.add(currentModel);
+            
+            // Aplicar escala del slider
+            const s = parseFloat(document.getElementById('scale-slider').value);
+            currentModel.scale.set(s, s, s);
+
+            if (!isLocked) {
+                transformControl.attach(currentModel);
+            }
+        }
+
+        function handleVRNavigation() {
+            const session = renderer.xr.getSession();
+            if (session) {
+                // Navegación inmersiva con joysticks del mando VR
+                for (const source of session.inputSources) {
+                    if (source.gamepad) {
+                        const axes = source.gamepad.axes;
+                        // Axes de movimiento en la mayoría de mandos VR (ej. Meta Quest)
+                        // axes[2] es X (Izquierda/Derecha), axes[3] es Y (Adelante/Atrás)
+                        if (axes.length >= 4) {
+                            const moveX = axes[2] * 0.05; 
+                            const moveZ = axes[3] * 0.05;
+
+                            if (Math.abs(moveX) > 0.01 || Math.abs(moveZ) > 0.01) {
+                                // Mover el RIG (usuario) respecto a hacia dónde está mirando
+                                const direction = new THREE.Vector3(moveX, 0, moveZ);
+                                direction.applyQuaternion(camera.quaternion);
+                                direction.y = 0; // Evitar que el usuario vuele hacia arriba/abajo
+                                rig.position.add(direction);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            renderer.setAnimationLoop(render);
+        }
+
+        function render() {
+            // Lógica de movimiento inmersivo (se ejecuta solo en modo VR)
+            if (renderer.xr.isPresenting) {
+                handleVRNavigation();
+            }
+
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
